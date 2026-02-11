@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Chat</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    #groupChatBox, #privateChatBox {
+      height: 340px;
+      overflow-y: auto;
+      background: #fff;
+      border: 1px solid #e5e5e5;
+      padding: 12px;
+      border-radius: 8px;
+    }
+    .msg { padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; background: #f3f3f3; white-space: pre-wrap; }
+    .me { background: #d7f7d7; }
+    .sys { background: #fff3cd; font-style: italic; }
+    #typing { font-size: 13px; color: #666; height: 18px; margin-top: 6px; }
+  </style>
+</head>
+
+<body class="bg-light">
+  <div class="container py-4">
+    <div class="card shadow-sm">
+      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+        <div>
+          <div class="fw-bold">Chat app</div>
+          <div class="small">Room: <span id="roomName"></span> | User: <span id="userName"></span></div>
+        </div>
+        <div class="d-flex gap-2">
+          <button id="leaveBtn" class="btn btn-outline-light btn-sm">Leave Room</button>
+          <button id="logoutBtn" class="btn btn-outline-danger btn-sm">Logout</button>
+        </div>
+      </div>
+
+      <div class="card-body">
+        <ul class="nav nav-tabs">
+          <li class="nav-item">
+            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#groupTab" type="button">Group Chat</button>
+          </li>
+          <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#privateTab" type="button">Private Chat</button>
+          </li>
+        </ul>
+
+        <div class="tab-content pt-3">
+          <div class="tab-pane fade show active" id="groupTab">
+            <div id="groupChatBox"></div>
+            <div id="typing"></div>
+
+            <form id="groupForm" class="mt-2 d-flex gap-2">
+              <input id="groupInput" class="form-control" placeholder="Type your message..." autocomplete="off" />
+              <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+          </div>
+
+          <div class="tab-pane fade" id="privateTab">
+            <div class="d-flex gap-2 align-items-center mb-2">
+              <label class="fw-bold mb-0">To:</label>
+              <select id="privateUser" class="form-select" style="max-width: 250px;"></select>
+              <button id="loadPrivateBtn" class="btn btn-outline-primary btn-sm">Load Chat</button>
+            </div>
+
+            <div id="privateChatBox"></div>
+
+            <form id="privateForm" class="mt-2 d-flex gap-2">
+              <input id="privateInput" class="form-control" placeholder="Type private message..." autocomplete="off" />
+              <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="text-center text-muted mt-3 small mb-0">Student ID: 101514070</p>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+  <script>
+    const userRaw = localStorage.getItem("chat_user");
+    const room = localStorage.getItem("chat_room");
+
+    if (!userRaw) window.location.href = "/login.html";
+    if (!room) window.location.href = "/join.html";
+
+    const user = JSON.parse(userRaw);
+    const username = user.username;
+
+    document.getElementById("roomName").textContent = room;
+    document.getElementById("userName").textContent = username;
+
+    const socket = io();
+    socket.emit("registerUser", { username });
+
+    const groupBox = document.getElementById("groupChatBox");
+    const typingDiv = document.getElementById("typing");
+    const groupInput = document.getElementById("groupInput");
+
+    const privateUserSelect = document.getElementById("privateUser");
+    const privateBox = document.getElementById("privateChatBox");
+    const privateInput = document.getElementById("privateInput");
+
+    function addMessage(box, text, type = "normal") {
+      const div = document.createElement("div");
+      div.classList.add("msg");
+      if (type === "me") div.classList.add("me");
+      if (type === "sys") div.classList.add("sys");
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    socket.emit("joinRoom", { username, room });
+
+    socket.on("systemMessage", (text) => addMessage(groupBox, text, "sys"));
+
+    socket.on("groupMessage", (data) => {
+      const isMe = data.username === username;
+      addMessage(groupBox, `${data.username}: ${data.message}`, isMe ? "me" : "normal");
+    });
+
+    let typingTimeout;
+    groupInput.addEventListener("input", () => {
+      socket.emit("typing", { username, room });
+      clearTimeout(typingTimeout);
+      typingTimeout = setTimeout(() => socket.emit("stopTyping", { room }), 700);
+    });
+
+    socket.on("typing", ({ username: u }) => typingDiv.textContent = `${u} is typing...`);
+    socket.on("stopTyping", () => typingDiv.textContent = "");
+
+    document.getElementById("groupForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const message = groupInput.value.trim();
+      if (!message) return;
+      socket.emit("chatMessage", { username, room, message });
+      groupInput.value = "";
+      socket.emit("stopTyping", { room });
+    });
+
+    document.getElementById("leaveBtn").addEventListener("click", () => {
+      socket.emit("leaveRoom", { username, room });
+      localStorage.removeItem("chat_room");
+      window.location.href = "/join.html";
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      socket.emit("leaveRoom", { username, room });
+      localStorage.removeItem("chat_user");
+      localStorage.removeItem("chat_room");
+      window.location.href = "/login.html";
+    });
+
+    async function loadUsers() {
+      const res = await fetch("/api/users");
+      const users = await res.json();
+      privateUserSelect.innerHTML = "";
+      users.filter(u => u.username !== username).forEach(u => {
+        const opt = document.createElement("option");
+        opt.value = u.username;
+        opt.textContent = u.username;
+        privateUserSelect.appendChild(opt);
+      });
+    }
+
+    async function loadPrivateHistory() {
+      privateBox.innerHTML = "";
+      const to_user = privateUserSelect.value;
+      if (!to_user) return;
+
+      const res = await fetch(`/api/private/${username}/${to_user}`);
+      const msgs = await res.json();
+
+      msgs.forEach(m => {
+        const isMe = m.from_user === username;
+        addMessage(privateBox, `${m.from_user}: ${m.message}`, isMe ? "me" : "normal");
+      });
+    }
+
+    document.getElementById("loadPrivateBtn").addEventListener("click", (e) => {
+      e.preventDefault();
+      loadPrivateHistory();
+    });
+
+    document.getElementById("privateForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const to_user = privateUserSelect.value;
+      const message = privateInput.value.trim();
+      if (!to_user || !message) return;
+
+      socket.emit("privateMessage", { from_user: username, to_user, message });
+      privateInput.value = "";
+    });
+
+    socket.on("privateMessage", (data) => {
+      const selected = privateUserSelect.value;
+      const isRelated =
+        (data.from_user === selected && data.to_user === username) ||
+        (data.from_user === username && data.to_user === selected);
+
+      if (isRelated) {
+        const isMe = data.from_user === username;
+        addMessage(privateBox, `${data.from_user}: ${data.message}`, isMe ? "me" : "normal");
+      }
+    });
+
+    loadUsers();
+  </script>
+</body>
+</html>
